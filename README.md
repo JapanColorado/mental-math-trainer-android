@@ -37,3 +37,11 @@ app/       Android UI (Compose): bottom-nav sections (today, practice, library, 
            lesson, drill with a custom keypad, summary, settings; audio/Speaker.kt wraps TextToSpeech,
            notify/Reminders.kt schedules the daily reminder
 ```
+
+## How this was built
+
+Built with [Claude Code](https://claude.com/claude-code), and most commits say so. I decide what to make, write the specification, review the changes and use the result every day.
+
+## License
+
+[MIT](LICENSE)
