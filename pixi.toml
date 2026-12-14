@@ -30,4 +30,4 @@ lint = { cmd = "./gradlew lintDebug", description = "Run Android lint on the deb
 check = { cmd = "./gradlew lintDebug :core:test testDebugUnitTest --continue", description = "Everything CI checks before a release (lint + unit tests)" }
 
 # Device inspection
-logs = { cmd = "adb logcat -s MMTrainer:*", description = "Filtered logcat" }
+logs = { cmd = "adb logcat --pid=$(adb shell pidof -s dev.russell.mmtrainer.debug || adb shell pidof -s dev.russell.mmtrainer)", description = "Logcat for the running app (debug build first)" }

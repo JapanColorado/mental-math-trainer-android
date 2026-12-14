@@ -70,19 +70,6 @@ fun fmtG(x: Double, precision: Int = 6): String {
 private fun stripZeros(s: String): String =
     if (s.contains('.')) s.trimEnd('0').trimEnd('.') else s
 
-/**
- * f"{x:.{precision}e}" — scientific notation with a fixed number of mantissa decimals.
- */
-fun fmtE(x: Double, precision: Int = 6): String {
-    nonFinite(x)?.let { return it }
-    if (x == 0.0) return (if (isNegative(x)) "-" else "") + "0" + (if (precision > 0) "." + "0".repeat(precision) else "") + "e+00"
-    val rounded = BigDecimal(x).round(MathContext(precision + 1, RoundingMode.HALF_EVEN))
-    val exp = rounded.precision() - rounded.scale() - 1
-    val digits = rounded.abs().unscaledValue().toString().padEnd(precision + 1, '0').substring(0, precision + 1)
-    val mant = if (precision > 0) digits[0] + "." + digits.substring(1) else digits
-    return (if (x < 0) "-" else "") + mant + "e" + (if (exp < 0) "-" else "+") + Math.abs(exp).toString().padStart(2, '0')
-}
-
 /** str(x) / repr(x) for a Python float: shortest round-trip digits, e.g. 0.1, 3.0, 1e-05, 1e+16. */
 fun pyStr(x: Double): String {
     nonFinite(x)?.let { return it }

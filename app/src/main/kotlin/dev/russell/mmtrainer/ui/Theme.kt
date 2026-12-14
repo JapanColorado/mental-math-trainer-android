@@ -46,7 +46,6 @@ data class AppColors(
     val good: Color,
     val bad: Color,
     val warn: Color,
-    val onStatus: Color,       // text on good/warn/bad chips
     val series: List<Color>,
 )
 
@@ -70,7 +69,6 @@ private fun appColors(scheme: ColorScheme, dark: Boolean): AppColors {
         good = good,
         bad = bad,
         warn = warn,
-        onStatus = if (dark) Color(0xFF15171C) else Color.White,
         series = listOf(scheme.primary, good) + series,
     )
 }
@@ -92,11 +90,10 @@ object Palette {
     val GOOD: Color @Composable @ReadOnlyComposable get() = LocalAppColors.current.good
     val BAD: Color @Composable @ReadOnlyComposable get() = LocalAppColors.current.bad
     val WARN: Color @Composable @ReadOnlyComposable get() = LocalAppColors.current.warn
-    val ON_STATUS: Color @Composable @ReadOnlyComposable get() = LocalAppColors.current.onStatus
     val SERIES: List<Color> @Composable @ReadOnlyComposable get() = LocalAppColors.current.series
 }
 
-// The original blue-on-charcoal palette, used when dynamic color is off or unavailable.
+// Blue-on-charcoal palette, used when dynamic color is off or unavailable.
 private val fallbackDark = darkColorScheme(
     primary = Color(0xFF6EA8FE),
     onPrimary = Color(0xFF15171C),

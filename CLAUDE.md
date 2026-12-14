@@ -1,7 +1,5 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
-
 Mental Math Trainer for Android (`dev.russell.mmtrainer`): a Kotlin/Compose app for daily mental-math
 practice. See README.md.
 
@@ -17,11 +15,11 @@ through pixi too, so it gets that environment.
 - `pixi run build-debug` / `pixi run run-debug` build the debug APK, and install and launch it on the
   connected adb device (appId `dev.russell.mmtrainer.debug`, installs alongside release).
   `pixi run run` does the same for the minified release build (debug-signed without `keystore.properties`).
-- `pixi run logs` shows filtered logcat.
+- `pixi run logs` shows the running app's logcat (the app logs nothing itself; crashes show up here).
 
 ## Releases
 
-Every push to `main` that passes `.github/workflows/ci.yml` (the same checks as `pixi run check`) publishes a signed APK as a GitHub release tagged `v<versionName>`. Obtainium on the phone installs it. Pushes that touch only docs don't release. `versionCode` is the commit count and `versionName` is `<base>.<count>`: bump the base in `app/build.gradle.kts` by hand, never hard-code `versionCode`, and never rewrite `main`'s history. CI signs with the keystore in the repo secrets, which must stay the key the installed app was signed with (the workflow's `EXPECTED_CERT_SHA256` enforces this). The shared change → emulator → push loop is in `~/Projects/Android-Apps/CLAUDE.md`.
+Shipping follows `~/Projects/Android-Apps/CLAUDE.md`. CI runs the same checks as `pixi run check`.
 
 ## Architecture
 

@@ -312,7 +312,5 @@ fun colored(text: String, color: Color): String {
     return "<span style=\"color:#%06x\">$text</span>".format(rgb)
 }
 
-fun escapeHtml(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
 /** "1 fact", "2 facts". */
 fun count(n: Int, noun: String): String = "$n $noun" + if (n == 1) "" else "s"
