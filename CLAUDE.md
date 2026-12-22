@@ -19,7 +19,7 @@ through pixi too, so it gets that environment.
 
 ## Releases
 
-Shipping follows `~/Projects/Android-Apps/CLAUDE.md`. CI runs the same checks as `pixi run check`.
+Shipping follows `~/Code/android/CLAUDE.md`. CI runs the same checks as `pixi run check`.
 
 ## Architecture
 
