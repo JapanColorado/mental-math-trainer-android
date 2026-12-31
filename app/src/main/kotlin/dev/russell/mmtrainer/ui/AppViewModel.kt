@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import dev.russell.mmtrainer.ActiveClock
 import dev.russell.mmtrainer.Answers
 import dev.russell.mmtrainer.Benchmark
 import dev.russell.mmtrainer.Curriculum
@@ -26,6 +27,7 @@ import dev.russell.mmtrainer.content.Content
 import dev.russell.mmtrainer.content.Lesson
 import dev.russell.mmtrainer.py.fmtF
 import dev.russell.mmtrainer.py.fmtG
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
@@ -156,9 +158,12 @@ class AppViewModel(
         private set
     var busy by mutableStateOf(false)
         private set
-    /** elapsedRealtime (ms) when the current item appeared; the answer time is measured from here. */
-    var shownAt by mutableStateOf(0L)
-        private set
+    /** Stops while the app is off screen, so being away never counts as thinking time or uses up the session. */
+    private val activeClock = ActiveClock { SystemClock.elapsedRealtime() / 1000.0 }
+    /** [activeClock] when the current item appeared; the answer time is measured from here. */
+    private var shownAt by mutableStateOf(0.0)
+    /** Seconds the current item has been on screen. */
+    val sinceShown: Double get() = activeClock() - shownAt
     var answeredAfter by mutableStateOf(0.0)
         private set
     var wrongPulse by mutableStateOf(0)
@@ -553,7 +558,7 @@ class AppViewModel(
         inSession = true
         goAgainAction = null
         io {
-            session = withContext(StoreThread) { Session(store, Mode.BENCHMARK) }
+            session = withContext(StoreThread) { Session(store, Mode.BENCHMARK, clock = activeClock) }
             screen = Screen.LessonPage(
                 kicker = "Benchmark",
                 title = "Measure your speed",
@@ -588,7 +593,8 @@ class AppViewModel(
         if (audio && speaker == null) speaker = newSpeaker()  // started early: the engine takes a moment
         io {
             session = withContext(StoreThread) {
-                Session(store, mode, minutes = minutes, itemIds = itemIds, audio = audio, focusCards = focusCards)
+                Session(store, mode, minutes = minutes, itemIds = itemIds, audio = audio, focusCards = focusCards,
+                    clock = activeClock)
             }
             nextItem()
         }
@@ -620,7 +626,7 @@ class AppViewModel(
                 warning = null
                 hinted = false
                 screen = Screen.Drill
-                shownAt = SystemClock.elapsedRealtime()
+                shownAt = activeClock()
                 if (audio && !speechFailed) {
                     listening = true
                     speakPrompt(next)
@@ -636,7 +642,7 @@ class AppViewModel(
             if (item !== current || !listening) return@speak  // a replay after the clock started, or a stale callback
             if (!spoken) speechFailed = true
             listening = false
-            shownAt = SystemClock.elapsedRealtime()
+            shownAt = activeClock()
             if (typedInFull()) submit()  // typed before the last word
         }
     }
@@ -663,7 +669,7 @@ class AppViewModel(
         when (k) {
             // Show on a blank answer waits a moment, so a tap meant for the previous question's
             // Next (or one landing just after an auto-advance) doesn't skip this one.
-            ENTER -> if (input.isNotBlank() || SystemClock.elapsedRealtime() - shownAt >= SHOW_DELAY_MS) submit()
+            ENTER -> if (input.isNotBlank() || sinceShown * 1000 >= SHOW_DELAY_MS) submit()
             BACKSPACE -> input = input.dropLast(1)
             CLEAR -> input = ""
             else -> if (input.length < 24) input += k
@@ -698,7 +704,7 @@ class AppViewModel(
             warning = "Answer as a decimal, like 0.143."
             return
         }
-        val seconds = (SystemClock.elapsedRealtime() - shownAt) / 1000.0
+        val seconds = sinceShown
         answeredAfter = seconds
         busy = true
         io {
@@ -758,7 +764,14 @@ class AppViewModel(
         }
     }
 
+    /** The app left the screen (another app, the home screen, screen off). */
+    fun onHidden() = activeClock.pause()
+
+    fun onShown() = activeClock.resume()
+
     override fun onCleared() {
+        // Swiped away mid-session while the process lives on: close it now, not at the next cold start.
+        session?.let { s -> CoroutineScope(StoreThread).launch { store.abandonSession(s.sessionId) } }
         speaker?.shutdown()
     }
 

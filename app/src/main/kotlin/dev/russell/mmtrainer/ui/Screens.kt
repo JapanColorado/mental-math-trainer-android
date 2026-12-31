@@ -410,7 +410,7 @@ fun DrillScreen(vm: AppViewModel) {
         while (true) {
             fraction = vm.fractionDone.toFloat()
             if (vm.result == null) {
-                elapsed = if (vm.listening) 0.0 else (android.os.SystemClock.elapsedRealtime() - vm.shownAt) / 1000.0
+                elapsed = if (vm.listening) 0.0 else vm.sinceShown
             }
             kotlinx.coroutines.delay(100)
         }

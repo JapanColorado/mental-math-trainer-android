@@ -124,7 +124,8 @@ CREATE TABLE IF NOT EXISTS attempts (
     correct INTEGER NOT NULL,
     time_ms INTEGER NOT NULL,
     target_ms INTEGER NOT NULL,
-    hinted INTEGER NOT NULL DEFAULT 0
+    hinted INTEGER NOT NULL DEFAULT 0,
+    promoted INTEGER NOT NULL DEFAULT 0 -- this answer moved the skill up a level
 );
 CREATE INDEX IF NOT EXISTS attempts_item ON attempts(item_id, level, ts);
 CREATE TABLE IF NOT EXISTS sessions (
@@ -190,11 +191,15 @@ data class WeakSpots(val skills: List<String>, val cards: List<String>) {
 
 class Store(val db: Db, val prerequisites: Map<String, List<String>> = Curriculum.PREREQUISITES) {
     var now: () -> Double = { System.currentTimeMillis() / 1000.0 }  // overridable in tests
+    private val live = mutableSetOf<Long>()  // sessions of this process that are still running
 
     init {
         db.exec(SCHEMA)
         if (db.query("PRAGMA table_info(sessions)").none { it.string("name") == "audio" }) {
             db.exec("ALTER TABLE sessions ADD COLUMN audio INTEGER NOT NULL DEFAULT 0")  // databases from before audio practice
+        }
+        if (db.query("PRAGMA table_info(attempts)").none { it.string("name") == "promoted" }) {
+            db.exec("ALTER TABLE attempts ADD COLUMN promoted INTEGER NOT NULL DEFAULT 0")
         }
         // Saving any setting stores them all, so old defaults can be in the table without having been chosen.
         if (db.query("SELECT 1 FROM settings WHERE key=?", listOf(Settings.SHORT_SESSIONS)).isEmpty()) {
@@ -202,6 +207,7 @@ class Store(val db: Db, val prerequisites: Map<String, List<String>> = Curriculu
             db.exec("DELETE FROM settings WHERE key=? AND value='10'", listOf(Settings.NEW_CARDS))
             setSetting(Settings.SHORT_SESSIONS, true)
         }
+        closeOrphanedSessions()
     }
 
     // ------------------------------------------------------------ settings
@@ -303,13 +309,15 @@ class Store(val db: Db, val prerequisites: Map<String, List<String>> = Curriculu
         sessionId: Long?, mode: String, kind: String, itemId: String, cardId: String? = null,
         level: Int? = null, prompt: String = "", answer: String = "", response: String = "",
         correct: Boolean = false, timeMs: Double = 0.0, targetMs: Double = 0.0, hinted: Boolean = false,
-    ) {
-        db.exec(
+    ): Long =
+        db.insert(
             "INSERT INTO attempts (ts, session_id, mode, kind, item_id, card_id, level, prompt, answer," +
                 " response, correct, time_ms, target_ms, hinted) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             listOf(now(), sessionId, mode, kind, itemId, cardId, level, prompt, answer, response,
                 if (correct) 1 else 0, timeMs.toLong(), targetMs.toLong(), if (hinted) 1 else 0))
-    }
+
+    /** Notes that this answer promoted its skill, for [closeOrphanedSessions]. */
+    fun markPromoted(attemptId: Long) = db.exec("UPDATE attempts SET promoted=1 WHERE id=?", listOf(attemptId))
 
     // ------------------------------------------------------------ skills
 
@@ -374,17 +382,18 @@ class Store(val db: Db, val prerequisites: Map<String, List<String>> = Curriculu
     /**
      * Space a skill after a session. pace = target / median time (>1 is faster than target).
      * Doing well only lengthens the interval when the skill was due, so repeat sessions in a day don't.
+     * [at] is when the session was.
      */
-    fun rescheduleSkill(skillId: String, accuracy: Double, pace: Double, promoted: Boolean) {
+    fun rescheduleSkill(skillId: String, accuracy: Double, pace: Double, promoted: Boolean, at: Double = now()) {
         val row = db.query("SELECT interval_days, due_ts FROM items WHERE id=?", listOf(skillId)).firstOrNull() ?: return
         val interval = if (promoted || accuracy < 0.85 || pace < 0.8) {
             1.0
-        } else if (row.double("due_ts") >= dayEnd(now())) {
+        } else if (row.double("due_ts") >= dayEnd(at)) {
             return
         } else {
             minOf(30.0, maxOf(1.0, row.double("interval_days")) * (if (pace >= 1) 2.5 else 1.6))
         }
-        val due = dayStart(now()) + interval * DAY
+        val due = dayStart(at) + interval * DAY
         db.exec("UPDATE items SET interval_days=?, due_ts=? WHERE id=?", listOf(interval, due, skillId))
     }
 
@@ -480,12 +489,54 @@ class Store(val db: Db, val prerequisites: Map<String, List<String>> = Curriculu
     // ------------------------------------------------------------ sessions
 
     fun startSession(mode: String, audio: Boolean = false): Long =
-        db.insert("INSERT INTO sessions (mode, start_ts, audio) VALUES (?, ?, ?)", listOf(mode, now(), audio))
+        db.insert("INSERT INTO sessions (mode, start_ts, audio) VALUES (?, ?, ?)", listOf(mode, now(), audio)).also { live += it }
 
-    fun endSession(sessionId: Long, n: Int, nCorrect: Int, score: Double? = null, details: String? = null) {
+    fun endSession(
+        sessionId: Long, n: Int, nCorrect: Int, score: Double? = null, details: String? = null, at: Double = now(),
+    ) {
         db.exec("UPDATE sessions SET end_ts=?, n=?, n_correct=?, score=?, details=? WHERE id=?",
-            listOf(now(), n, nCorrect, score, details, sessionId))
+            listOf(at, n, nCorrect, score, details, sessionId))
+        live -= sessionId
     }
+
+    /** The session's screen is gone, so nothing will finish it any more. */
+    fun abandonSession(sessionId: Long) {
+        live -= sessionId
+        closeOrphanedSessions()
+    }
+
+    /**
+     * Finish sessions that never were because the app was killed, from their saved answers: the same
+     * outcome as [Session.finish], as of the last answer. Without answers they end up as empty as a
+     * session quit straight away, which counts for nothing. Sessions still running are left alone.
+     */
+    private fun closeOrphanedSessions() {
+        val open = db.query("SELECT id, mode, start_ts FROM sessions WHERE end_ts IS NULL ORDER BY id")
+        for (session in open) {
+            val id = session.long("id")
+            if (id in live) continue
+            db.transaction {
+                val attempts = db.query("SELECT * FROM attempts WHERE session_id=? ORDER BY id", listOf(id))
+                val at = attempts.lastOrNull()?.double("ts") ?: session.double("start_ts")
+                if (session.string("mode") == Mode.DAILY.id) {
+                    val bySkill = attempts.filter { it.string("kind") == "skill" }.groupBy { it.string("item_id") }
+                    for ((skillId, rows) in bySkill) {
+                        if (rescheduledSince(skillId, id)) continue
+                        val s = SkillSummary.of(rows.map {
+                            Timed(it.bool("correct") && !it.bool("hinted"), it.long("time_ms") / 1000.0, it.long("target_ms") / 1000.0)
+                        })
+                        rescheduleSkill(skillId, s.accuracy, s.pace, rows.any { it.bool("promoted") }, at)
+                    }
+                }
+                endSession(id, attempts.size, attempts.count { it.bool("correct") && !it.bool("hinted") }, at = at)
+            }
+        }
+    }
+
+    /** Whether a later quick session already spaced this skill, so an older one has no say any more. */
+    private fun rescheduledSince(skillId: String, sessionId: Long): Boolean =
+        db.query("SELECT 1 FROM attempts a JOIN sessions s ON s.id = a.session_id WHERE a.kind='skill' AND a.item_id=?" +
+            " AND s.mode='daily' AND s.end_ts IS NOT NULL AND s.id > ? LIMIT 1", listOf(skillId, sessionId)).isNotEmpty()
 
     fun benchmarks(): List<Benchmark> =
         db.query("SELECT id, start_ts, score FROM sessions WHERE mode='benchmark' AND score IS NOT NULL ORDER BY start_ts")

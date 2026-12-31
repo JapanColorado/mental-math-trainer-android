@@ -27,4 +27,14 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()  // bar icons follow the system light/dark theme, as the app does
         setContent { AppRoot(vm) }
     }
+
+    override fun onStart() {
+        super.onStart()
+        vm.onShown()
+    }
+
+    override fun onStop() {
+        vm.onHidden()
+        super.onStop()
+    }
 }

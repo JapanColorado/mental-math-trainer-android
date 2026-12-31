@@ -69,7 +69,22 @@ data class SkillSummary(
     val accuracy: Double,
     val median: Double?,
     val pace: Double,                       // median(target / time), capped; 0 if nothing correct
-)
+) {
+    companion object {
+        fun of(tries: List<Timed>): SkillSummary {
+            val good = tries.filter { it.ok }
+            val times = good.map { it.timeS }
+            return SkillSummary(
+                n = tries.size, ok = good.size, times = times, accuracy = good.size.toDouble() / tries.size,
+                median = if (times.isNotEmpty()) median(times) else null,
+                pace = if (good.isNotEmpty()) median(good.map { minOf(PACE_CAP, it.targetS / maxOf(it.timeS, 0.01)) }) else 0.0,
+            )
+        }
+    }
+}
+
+/** One answer to a skill problem; [ok] means correct without a hint. */
+class Timed(val ok: Boolean, val timeS: Double, val targetS: Double)
 
 data class Summary(
     val mode: Mode,
@@ -347,7 +362,7 @@ class Session(
         val correct = value != null && p.isCorrect(value)
         val result = Result(item, response, value, correct, timeS, hinted)
         results += result
-        store.record(
+        val attemptId = store.record(
             sessionId = sessionId, mode = mode.id, kind = if (item.isCard) "card" else "skill",
             itemId = item.sourceId, cardId = item.cardId, level = item.level, prompt = p.prompt,
             answer = p.displayAnswer, response = response, correct = correct, timeMs = timeS * 1000,
@@ -369,6 +384,7 @@ class Session(
             if (item.level == current) {
                 val newLevel = store.checkPromotion(item.sourceId)
                 if (newLevel != null) {
+                    store.markPromoted(attemptId)
                     result.promotedTo = newLevel
                     promotions += item.sourceId to newLevel
                     // the blocked run is moot once the skill is passed; finish it at the new level
@@ -385,26 +401,8 @@ class Session(
 
     fun finish(): Summary {
         finished = true
-        class Acc(var n: Int = 0, var ok: Int = 0, val times: MutableList<Double> = mutableListOf(),
-                  val targets: MutableList<Double> = mutableListOf())
-        val acc = LinkedHashMap<String, Acc>()
-        for (r in results) {
-            if (r.item.isCard) continue
-            val d = acc.getOrPut(r.item.sourceId) { Acc() }
-            d.n += 1
-            if (r.correct && !r.hinted) {
-                d.ok += 1
-                d.times += r.timeS
-                d.targets += r.item.targetSeconds
-            }
-        }
-        val perSkill = LinkedHashMap<String, SkillSummary>()
-        for ((id, d) in acc) {
-            val pace = if (d.times.isNotEmpty())
-                median(d.targets.zip(d.times).map { (t, x) -> minOf(PACE_CAP, t / maxOf(x, 0.01)) }) else 0.0
-            perSkill[id] = SkillSummary(d.n, d.ok, d.times, d.ok.toDouble() / d.n,
-                if (d.times.isNotEmpty()) median(d.times) else null, pace)
-        }
+        val perSkill = results.filter { !it.item.isCard }.groupBy { it.item.sourceId }
+            .mapValues { (_, rs) -> SkillSummary.of(rs.map { Timed(it.correct && !it.hinted, it.timeS, it.item.targetSeconds) }) }
 
         var score: Double? = null
         var details: String? = null
